@@ -261,6 +261,18 @@ hunk show          # review the latest commit
 
 This repo does not change your Git pager or difftool settings.
 
+## Orca agent IDE (AUR)
+
+[Orca](https://orca.dev/) is installed via `packages/aur.packages` using `stably-orca-bin`, the AUR package recommended by [upstream](https://github.com/stablyai/orca#install). It packages the official prebuilt Linux AppImage for x86_64 or aarch64, with updates managed by `yay`.
+
+To install only Orca as your normal user (requires `yay`):
+
+```bash
+yay -S --noconfirm --needed stably-orca-bin
+```
+
+Launch **Orca** from GNOME or run `stably-orca`. The command is deliberately not `orca`, which belongs to GNOME's screen reader. Installation does not launch Orca or configure agents, accounts, or autostart.
+
 ## Claude Code (official installer)
 
 `install.sh` runs `scripts/install-claude-code.sh`, which uses the official native installer at `https://claude.ai/install.sh` (no npm or AUR package). It installs the `claude` command into `~/.local/bin`, already included in this repo's Fish `PATH`, and skips installation when Claude Code is already present.
