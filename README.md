@@ -133,7 +133,7 @@ wget -qO- https://raw.githubusercontent.com/mortenvp/install-arch/main/boot.sh |
 
 This will:
 1. Remove an existing Lix install if detected.
-2. Install pacman packages from `packages/base.packages`, including Arch's `nix` and `gemini-cli` packages, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
+2. Install pacman packages from `packages/base.packages`, including Arch's `nix` and `gemini-cli` packages, remove GNOME's screen reader (`orca`) if installed, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
 3. Configure Warp's official pacman repo/signing key and install `warp-terminal`.
 4. Install AUR packages from `packages/aur.packages` (requires `yay`), and refresh installed development packages (for example `*-git`) to the latest upstream commits.
 5. Detect GPU vendor(s) and auto-install hardware codec packages when available (plus CPU decode baseline packages).
@@ -174,6 +174,7 @@ SKIP_PI_SETTINGS=1 ./install.sh
 SKIP_WARP_SETTINGS=1 ./install.sh
 SKIP_VSCODE_EXTENSIONS=1 ./install.sh
 SKIP_GNOME_EXTENSIONS=1 ./install.sh
+SKIP_GNOME_ORCA_REMOVAL=1 ./install.sh
 SKIP_SHATTER_SHELL=1 ./install.sh
 SKIP_GITHUB_TRAY=1 ./install.sh
 SKIP_GNOME_KEYBINDINGS=1 ./install.sh
@@ -272,6 +273,24 @@ yay -S --noconfirm --needed stably-orca-bin
 ```
 
 Launch **Orca** from GNOME or run `stably-orca`. The command is deliberately not `orca`, which belongs to GNOME's screen reader. Installation does not launch Orca or configure agents, accounts, or autostart.
+
+## GNOME screen reader removal
+
+The package step removes GNOME's screen reader package, `orca`, if installed. It leaves its dependencies and the unrelated Orca agent IDE (`stably-orca-bin`) alone. Reruns skip removal when `orca` is already absent; normal pacman dependency checks remain enabled.
+
+Run only this step:
+
+```bash
+./scripts/remove-gnome-orca.sh
+```
+
+Set `SKIP_GNOME_ORCA_REMOVAL=1` to keep the screen reader when running `install.sh`, `scripts/install-all.sh`, or the removal script directly.
+
+Test with mocked package commands (no system changes):
+
+```bash
+python testing/test-gnome-orca-removal.py
+```
 
 ## Gemini CLI (official Arch package)
 
