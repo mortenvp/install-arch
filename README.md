@@ -133,7 +133,7 @@ wget -qO- https://raw.githubusercontent.com/mortenvp/install-arch/main/boot.sh |
 
 This will:
 1. Remove an existing Lix install if detected.
-2. Install pacman packages from `packages/base.packages`, including Arch's `nix` package, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
+2. Install pacman packages from `packages/base.packages`, including Arch's `nix` and `gemini-cli` packages, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
 3. Configure Warp's official pacman repo/signing key and install `warp-terminal`.
 4. Install AUR packages from `packages/aur.packages` (requires `yay`), and refresh installed development packages (for example `*-git`) to the latest upstream commits.
 5. Detect GPU vendor(s) and auto-install hardware codec packages when available (plus CPU decode baseline packages).
@@ -272,6 +272,18 @@ yay -S --noconfirm --needed stably-orca-bin
 ```
 
 Launch **Orca** from GNOME or run `stably-orca`. The command is deliberately not `orca`, which belongs to GNOME's screen reader. Installation does not launch Orca or configure agents, accounts, or autostart.
+
+## Gemini CLI (official Arch package)
+
+[Google's Gemini CLI](https://github.com/google-gemini/gemini-cli) is installed by default from Arch's official repositories via `gemini-cli` in `packages/base.packages`. No npm or AUR installation is needed; updates are managed by pacman/yay.
+
+To install only Gemini CLI:
+
+```bash
+sudo pacman -S --noconfirm --needed gemini-cli
+```
+
+Run `gemini` and follow its sign-in flow. The repo does not configure credentials or start Gemini automatically.
 
 ## Claude Code (official installer)
 

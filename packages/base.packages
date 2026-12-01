@@ -59,6 +59,7 @@ nix
 npm
 typescript
 python
+gemini-cli
 openai-codex
 opencode
 obs-studio
