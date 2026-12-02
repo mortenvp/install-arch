@@ -235,8 +235,8 @@ esac
         self.assertEqual(self.log.read_text(), "")
 
     def test_pipeline_runs_after_herdr_and_pi_and_respects_skip(self):
-        for name in ("install-devbox", "install-uv", "install-claude-code", "install-herdr",
-                     "install-blip-ai", "install-tailscale", "install-pi-dev",
+        for name in ("install-devbox", "install-uv", "install-antigravity", "install-claude-code",
+                     "install-herdr", "install-blip-ai", "install-tailscale", "install-pi-dev",
                      "install-pi-agent-stuff", "install-herdr-worktrees", "install-playwright"):
             child = self.directory / f"{name}.sh"
             child.write_text(f'#!{BASH}\nprintf "step {name}\\n" >> "$TEST_LOG"\n')

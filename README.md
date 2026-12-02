@@ -10,7 +10,7 @@ Minimal personal Arch setup helper. Inspired by Omarchy, but simplified.
 - `config/`: user configuration files, generally copied into `~/.config/` (Claude Code settings go into `~/.claude/`).
 - `bin/`: user commands installed into `~/.local/bin/`.
 - `scripts/`: install/config helpers.
-  - Includes installer/config wrappers for Warp (official Arch pacman repo), Nix, `devbox`, `uv`, Claude Code (official installer), Blip AI (official AppImage), and `tailscale`.
+  - Includes installer/config wrappers for Warp (official Arch pacman repo), Nix, `devbox`, `uv`, Antigravity CLI and Claude Code (official installers), Blip AI (official AppImage), and `tailscale`.
 - `install.sh`: main entry point.
 
 ## Install
@@ -133,12 +133,12 @@ wget -qO- https://raw.githubusercontent.com/mortenvp/install-arch/main/boot.sh |
 
 This will:
 1. Remove an existing Lix install if detected.
-2. Install pacman packages from `packages/base.packages`, including Arch's `nix` and `gemini-cli` packages, remove GNOME's screen reader (`orca`) if installed, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
+2. Install pacman packages from `packages/base.packages`, including Arch's `nix` package, remove GNOME's screen reader (`orca`) if installed, then offer to install Steam from multilib with matching GPU libraries (default: no; includes a full system upgrade if accepted).
 3. Configure Warp's official pacman repo/signing key and install `warp-terminal`.
 4. Install AUR packages from `packages/aur.packages` (requires `yay`), and refresh installed development packages (for example `*-git`) to the latest upstream commits.
 5. Detect GPU vendor(s) and auto-install hardware codec packages when available (plus CPU decode baseline packages).
 6. On NVIDIA systems, install the DKMS driver/header packages and early-load NVIDIA DRM modules from the initramfs for more reliable monitor detection before GDM starts.
-7. Install upstream tools (`devbox`, `uv`, Claude Code, Herdr, Blip AI, `tailscale`, `@earendil-works/pi-coding-agent`, `playwright`) via scripts in `scripts/`.
+7. Install upstream tools (`devbox`, `uv`, Antigravity CLI, Claude Code, Herdr, Blip AI, `tailscale`, `@earendil-works/pi-coding-agent`, `playwright`) via scripts in `scripts/`.
 8. Install user commands from `bin/`, apply configs from `config/`, bind Warp voice input to Right Super, and configure Pi to start with GPT-6.1 Sol at xhigh thinking.
 9. Install VS Code extensions from `packages/vscode.extensions` (if `code` is available).
 10. Bind VS Code `Alt+Q` to Rewrap Revived (`rewrap.rewrapComment`) when `code` is available.
@@ -165,6 +165,7 @@ SKIP_LIX_REMOVAL=1 ./install.sh
 SKIP_NIX=1 ./install.sh
 SKIP_STEAM=1 ./install.sh
 SKIP_SHELL=1 ./install.sh
+SKIP_ANTIGRAVITY=1 ./install.sh
 SKIP_CLAUDE_CODE=1 ./install.sh
 SKIP_HERDR=1 ./install.sh
 SKIP_HERDR_AGENT_RESUME=1 ./install.sh
@@ -292,17 +293,33 @@ Test with mocked package commands (no system changes):
 python testing/test-gnome-orca-removal.py
 ```
 
-## Gemini CLI (official Arch package)
+## Antigravity CLI (official installer)
 
-[Google's Gemini CLI](https://github.com/google-gemini/gemini-cli) is installed by default from Arch's official repositories via `gemini-cli` in `packages/base.packages`. No npm or AUR installation is needed; updates are managed by pacman/yay.
+[Google's Antigravity CLI](https://antigravity.google/product/antigravity-cli) replaces Gemini CLI as the default Google coding agent in this repo. Google moved personal Google accounts (including Google AI Pro/Ultra) to Antigravity; Gemini CLI now targets enterprise Code Assist and legacy API/Vertex access. Updating Gemini CLI does not restore personal Google sign-in. See [Google's migration guide](https://antigravity.google/docs/cli/gcli-migration).
 
-To install only Gemini CLI:
+The full installer runs `scripts/install-antigravity.sh`, which downloads `https://antigravity.google/cli/install.sh` completely before executing it. The official installer verifies the release checksum and installs the native `agy` command into `~/.local/bin`, already included in this repo's Fish `PATH`. No npm or AUR package is used. Missing `curl`/`tar` dependencies are installed with pacman. Existing `agy` installations on `PATH` or in `~/.local/bin` are preserved; Antigravity manages subsequent updates itself.
+
+Install just the CLI as your normal user:
 
 ```bash
-sudo pacman -S --noconfirm --needed gemini-cli
+./scripts/install-antigravity.sh
 ```
 
-Run `gemini` and follow its sign-in flow. The repo does not configure credentials or start Gemini automatically.
+Then run `agy` and follow its sign-in flow. The repo does not configure credentials or start an agent/sign-in session automatically. This installs the CLI, not the Antigravity desktop editor.
+
+Skip installation with `SKIP_ANTIGRAVITY=1 ./install.sh`; the flag also works with the component installer and `scripts/install-upstream-tools.sh`.
+
+Existing Gemini installations and credentials are left untouched. After confirming `agy` works, optionally remove the old Arch package:
+
+```bash
+sudo pacman -R gemini-cli
+```
+
+Offline tests (no downloads, package installs, or sign-in):
+
+```bash
+python testing/test-antigravity.py
+```
 
 ## Claude Code (official installer)
 
