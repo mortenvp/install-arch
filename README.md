@@ -156,7 +156,19 @@ This will:
 22. Add GNOME autostart entries for `pear-desktop` and Blip AI.
 23. Sync GNOME monitor layout to GDM via `/etc/xdg/monitors.xml` and `/var/lib/gdm/.config/monitors.xml`, remapping unstable connector names from monitor EDIDs when available, and install a `gdm.service` drop-in to refresh both before login.
 
-The installer also enables and starts `paccache.timer` (`sudo systemctl enable --now paccache.timer`) for weekly pacman cache cleanup, keeping the latest three cached versions of each package by default. The timer is provided by `pacman-contrib`, included in `packages/base.packages`.
+The installer also enables and starts `paccache.timer` for weekly pacman cache cleanup, keeping the latest **two cached versions** of each package. It writes `/etc/systemd/system/paccache.service.d/retention.conf`, reloads systemd, and runs cleanup immediately, including when the timer is already enabled. Only older package downloads are removed; installed packages are unchanged. The timer is provided by `pacman-contrib`, included in `packages/base.packages`.
+
+Apply just this configuration and cleanup without running the full installer:
+
+```bash
+./scripts/enable-paccache.sh
+```
+
+Test with mocked system commands and temporary configuration files (no host changes):
+
+```bash
+python testing/test-paccache.py
+```
 
 Skip optional steps:
 

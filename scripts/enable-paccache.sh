@@ -15,17 +15,28 @@ if [[ ! -d /run/systemd/system ]]; then
   exit 0
 fi
 
-log_step "Enabling paccache.timer"
 if [[ ! -e /usr/lib/systemd/system/paccache.timer && ! -e /etc/systemd/system/paccache.timer ]]; then
   log_step "paccache.timer unit not found; skipping"
   exit 0
 fi
 
+log_step "Configuring paccache to keep the latest two cached package versions"
+sudo install -d -m 755 /etc/systemd/system/paccache.service.d
+sudo tee /etc/systemd/system/paccache.service.d/retention.conf >/dev/null <<'EOF'
+[Service]
+ExecStart=
+ExecStart=/usr/bin/paccache -r -k 2
+EOF
+sudo systemctl daemon-reload
+
 is_enabled="$(systemctl is-enabled paccache.timer 2>/dev/null || true)"
 is_active="$(systemctl is-active paccache.timer 2>/dev/null || true)"
 if [[ "$is_enabled" == "enabled" && "$is_active" == "active" ]]; then
-  log_step "paccache.timer already enabled and active; skipping"
-  exit 0
+  log_step "paccache.timer already enabled and active"
+else
+  log_step "Enabling paccache.timer"
+  sudo systemctl enable --now paccache.timer
 fi
 
-sudo systemctl enable --now paccache.timer
+log_step "Cleaning old cached packages now (keeping two versions)"
+sudo systemctl start paccache.service
