@@ -50,6 +50,7 @@ bitwarden
 clang
 cmake
 gdb
+valgrind
 shellcheck
 perf
 stress

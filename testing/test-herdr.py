@@ -308,6 +308,7 @@ cp "$TEST_FIXTURES/$component.sh" "$4"
         for name in (
             "cleanup-npm-global-conflicts",
             "install-packages",
+            "remove-gnome-orca",
             "install-steam",
             "install-warp-terminal",
             "install-aur-packages",
@@ -315,6 +316,7 @@ cp "$TEST_FIXTURES/$component.sh" "$4"
             "install-github-tray",
             "install-devbox",
             "install-uv",
+            "install-antigravity",
             "install-claude-code",
             "install-blip-ai",
             "install-tailscale",

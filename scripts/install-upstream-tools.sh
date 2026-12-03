@@ -14,6 +14,7 @@ fi
 
 "$SCRIPT_DIR/install-devbox.sh"
 "$SCRIPT_DIR/install-uv.sh"
+"$SCRIPT_DIR/install-antigravity.sh"
 
 if [[ "${SKIP_CLAUDE_CODE:-}" == "1" ]]; then
   log_step "Skipping Claude Code (SKIP_CLAUDE_CODE=1)"
