@@ -138,7 +138,7 @@ This will:
 4. Install AUR packages from `packages/aur.packages` (requires `yay`), and refresh installed development packages (for example `*-git`) to the latest upstream commits.
 5. Detect GPU vendor(s) and auto-install hardware codec packages when available (plus CPU decode baseline packages).
 6. On NVIDIA systems, install the DKMS driver/header packages and early-load NVIDIA DRM modules from the initramfs for more reliable monitor detection before GDM starts.
-7. Install upstream tools (`devbox`, `uv`, Antigravity CLI, Claude Code, Herdr, Blip AI, `tailscale`, `@earendil-works/pi-coding-agent`, `playwright`) via scripts in `scripts/`.
+7. Install upstream tools (`devbox`, `uv`, Antigravity CLI, Claude Code, Herdr, Blip AI, `tailscale`, `@earendil-works/pi-coding-agent`, `playwright`) via scripts in `scripts/`, then install Archify's two skills for the detected coding agents.
 8. Install user commands from `bin/`, apply configs from `config/`, bind Warp voice input to Right Super, and configure Pi to start with GPT-6.1 Sol at xhigh thinking.
 9. Install VS Code extensions from `packages/vscode.extensions` (if `code` is available).
 10. Bind VS Code `Alt+Q` to Rewrap Revived (`rewrap.rewrapComment`) when `code` is available.
@@ -183,6 +183,7 @@ SKIP_HERDR=1 ./install.sh
 SKIP_HERDR_AGENT_RESUME=1 ./install.sh
 SKIP_HERDR_WORKTREES=1 ./install.sh
 SKIP_BLIP_AI=1 ./install.sh
+SKIP_ARCHIFY=1 ./install.sh
 SKIP_PI_SETTINGS=1 ./install.sh
 SKIP_WARP_SETTINGS=1 ./install.sh
 SKIP_VSCODE_EXTENSIONS=1 ./install.sh
@@ -514,6 +515,53 @@ Apply just the Pi defaults with:
 ```
 
 Set `PI_CODING_AGENT_DIR` to use a custom Pi config directory, or opt out for a run with `SKIP_PI_SETTINGS=1 ./install.sh`.
+
+## Playwright on Arch
+
+`scripts/install-playwright.sh` installs user-local Playwright and **Chromium only**, plus its native runtime libraries through pacman. It uses the executable under `${USER_NPM_PREFIX:-$HOME/.local}` directly, not `npx`, and verifies a headless browser launch and an in-memory page before reporting success.
+
+Playwright does not officially support Arch, so its Ubuntu fallback-build notice is expected. Firefox/WebKit are not installed by this script: in particular, the WebKit fallback needs older ICU/XML library ABIs that current Arch packages do not provide. Do not run `sudo npx playwright install-deps` on Arch (it uses apt), create fake library symlinks, or disable host validation to hide missing dependencies. Existing Firefox/WebKit downloads are left untouched.
+
+Retry just this step as your normal user:
+
+```bash
+./scripts/install-playwright.sh
+```
+
+Offline regression tests (no browser downloads, package installation, or real browser launches):
+
+```bash
+python testing/test-playwright.py
+```
+
+## Archify diagram skills
+
+The upstream-tools step runs `scripts/install-archify.sh` after installing the coding agents. It installs **Archify 3.3.4**, both `archify` and `archify-pr`, globally for detected Codex, Claude Code, OpenCode, Pi, and Antigravity CLI commands. Missing agents are reported and skipped; they are never launched or installed by this component. Detection includes `~/.local/bin`.
+
+```bash
+./scripts/install-archify.sh
+```
+
+Run as your normal user. Missing `curl`, `python`, and `nodejs` dependencies are installed through pacman; Node.js must be at least 18. The script fetches the core archive and the companion's four files from the reviewed commit on `raw.githubusercontent.com`, verifies their pinned SHA-256 digests, and validates archive paths before copying any files. It does not depend on the live discovery index or historical `archify.si` archives, which upstream can remove. It deliberately avoids the mutable `npx skills@latest` installer and its telemetry. The reviewed source baseline is `tt-a1i/archify` commit `a6bc02e150bc12c9394433d16fb063d03a046769`; update the source commit and checksum pins in `scripts/archify-skills.py` only after reviewing a new release. No npm package or standalone `archify` command is installed.
+
+| Agent | User-level skill directory |
+| --- | --- |
+| Codex and Pi | `~/.agents/skills/` (shared copy) |
+| Claude Code | `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/` |
+| OpenCode | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/` |
+| Antigravity CLI | `~/.gemini/config/skills/` |
+
+Both skills are copied, not symlinked. Every selected destination is checked before any skills are installed. Reruns reverify the downloads, leave byte-identical installations untouched, and refuse modified, incomplete, extra/unmanaged, or symlinked skill files/directories. Different existing versions are reported as conflicts, not updated or downgraded. Existing native Codex/Pi copies under `${CODEX_HOME:-$HOME/.codex}/skills/` and `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills/` are also checked for shadowing conflicts. Custom configuration directories must be absolute. Unrelated skills and agent settings are unchanged.
+
+The installer runs the core and companion wrapper's `doctor` checks and reports readiness separately for each detected agent. It does not generate diagrams, analyze repositories, open a browser, authenticate, or change personal agent rules. These are executable third-party skills, not a sandbox: normal use can run local tools, check for updates, and attach diagrams to PRs when authorized. Upstream's defaults offer explainers for complex answers and PR diagrams for material changes, but do not generate or attach them without agreement.
+
+Restart/reload your agents to discover the new skills (Pi: `/reload`, then `/skill:archify` or `/skill:archify-pr`; Claude Code: `/archify` or `/archify-pr`). Skip setup without removing existing skills with `SKIP_ARCHIFY=1 ./install.sh`; the flag also works with the component script and `scripts/install-upstream-tools.sh`.
+
+Offline tests with disposable homes, fixture archives, and mocked downloads/verification (no installation or agent launches):
+
+```bash
+python testing/test-archify.py
+```
 
 ## Media codecs (auto-detect + install)
 

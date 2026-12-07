@@ -222,6 +222,7 @@ cp "$TEST_INSTALLER" "$4"
             "install-uv", "install-claude-code", "install-herdr", "install-blip-ai",
             "install-tailscale", "install-pi-dev", "install-pi-agent-stuff",
             "install-herdr-agent-resume", "install-herdr-worktrees", "install-playwright",
+            "install-archify",
         ):
             child = self.directory / f"{name}.sh"
             child.write_text(f'#!{BASH}\nprintf "step {name}\\n" >> "$TEST_LOG"\n')

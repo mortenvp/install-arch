@@ -30,3 +30,4 @@ fi
 "$SCRIPT_DIR/install-herdr-agent-resume.sh"
 "$SCRIPT_DIR/install-herdr-worktrees.sh"
 "$SCRIPT_DIR/install-playwright.sh"
+"$SCRIPT_DIR/install-archify.sh"
