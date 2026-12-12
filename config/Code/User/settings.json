@@ -6,5 +6,6 @@
   "editor.rulers": [80],
   "editor.minimap.enabled": false,
   "C_Cpp.doxygen.generateOnType": false,
-  "C_Cpp.doxygen.generateOnCodeAction": false
+  "C_Cpp.doxygen.generateOnCodeAction": false,
+  "remote.SSH.useLocalServer": false
 }
