@@ -11,6 +11,13 @@ log_step "Cleaning up legacy npm-global conflicts"
 log_step "Installing base packages"
 "$SCRIPT_DIR/install-packages.sh" "$SCRIPT_DIR/../packages/base.packages"
 
+if [[ "${SKIP_WIRELESS_REGDOM:-}" == "1" ]]; then
+  log_step "Skipping Wi-Fi regulatory domain setup (SKIP_WIRELESS_REGDOM=1)"
+else
+  log_step "Configuring Wi-Fi regulatory domain"
+  "$SCRIPT_DIR/configure-wireless-regdom.sh"
+fi
+
 log_step "Removing GNOME screen reader if present"
 "$SCRIPT_DIR/remove-gnome-orca.sh"
 

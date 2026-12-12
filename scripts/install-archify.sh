@@ -35,16 +35,25 @@ if (( ${#agents[@]} == 0 )); then
   exit 0
 fi
 
-missing_packages=()
-for dependency in curl:curl python3:python node:nodejs; do
-  if ! command -v "${dependency%%:*}" >/dev/null 2>&1; then
-    missing_packages+=("${dependency#*:}")
-  fi
-done
-if (( ${#missing_packages[@]} > 0 )); then
-  log_step "Installing Archify dependencies"
-  sudo pacman -S --noconfirm --needed "${missing_packages[@]}"
+if ! command -v python3 >/dev/null 2>&1; then
+  log_step "Installing Python for Archify setup"
+  sudo pacman -S --noconfirm --needed python
 fi
 
-log_step "Installing pinned Archify skills for: ${agents[*]}"
+# Existing/custom pairs need no downloads, Node.js or doctor execution.
+needs_install=$(python3 "$SCRIPT_DIR/archify-skills.py" --needs-install "${agents[@]}")
+if [[ "$needs_install" == "1" ]]; then
+  missing_packages=()
+  for dependency in curl:curl node:nodejs; do
+    if ! command -v "${dependency%%:*}" >/dev/null 2>&1; then
+      missing_packages+=("${dependency#*:}")
+    fi
+  done
+  if (( ${#missing_packages[@]} > 0 )); then
+    log_step "Installing Archify dependencies"
+    sudo pacman -S --noconfirm --needed "${missing_packages[@]}"
+  fi
+fi
+
+log_step "Setting up Archify for: ${agents[*]} (existing copies are preserved)"
 python3 "$SCRIPT_DIR/archify-skills.py" "${agents[@]}"

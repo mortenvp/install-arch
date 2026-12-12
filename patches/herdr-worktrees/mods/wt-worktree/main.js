@@ -1,9 +1,9 @@
-// Modified from herdr-app v0.1.14 (Apache-2.0): WT-compatible sibling paths.
+// Modified from herdr-app v0.1.14 (Apache-2.0): WT paths and optional safe branch cleanup.
 // Worktree dialog: { space, action: "new" | "open" | "remove" } or
 // { folder, machine } for a repo without a space; optional { branch, tab, argv }.
 
 import { View, div } from "gpui-kit";
-import { v_flex, h_flex, InputState, Input, Scrollbar } from "gpui-base";
+import { v_flex, h_flex, InputState, Input, Scrollbar, Checkbox } from "gpui-base";
 import { run, props, closeOverlay, theme, spaces, panes, exec, home } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
@@ -109,6 +109,14 @@ async function repoOf(folder, on) {
   return { top: top.out, main, name: main.split("/").pop(), linked: main !== top.out };
 }
 
+async function localBranch(folder, on) {
+  const result = await git(folder, ["symbolic-ref", "--quiet", "HEAD"], on);
+  if (!result.ok && result.err) throw new Error(result.err);
+  if (!result.ok) return null; // detached HEAD
+  if (!result.out.startsWith("refs/heads/")) throw new Error("Could not identify the checkout's local branch.");
+  return result.out.slice("refs/heads/".length);
+}
+
 export default class Worktree extends View {
   init(_props, cx) {
     this.on = this.space()?.machine;
@@ -132,6 +140,9 @@ export default class Worktree extends View {
     this.repo = undefined; // undefined: looking, null: not in git
     this.dirty = false;
     this.unpushed = [];
+    this.deleteBranch = true; // Reset for each dialog; uncheck to keep the local branch.
+    this.branch = null;
+    this.removed = false;
     this.handle = cx.focus_handle();
     if (props()?.action === "remove") this.handle.focus();
     cx.spawn(async (cx) => {
@@ -149,11 +160,12 @@ export default class Worktree extends View {
         if (repo && props().action === "remove") {
           this.dirty = (await git(repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on)).out !== "";
           this.unpushed = (await submodules(repo.top, this.on)).unpushed;
+          this.branch = await localBranch(repo.top, this.on);
         }
         if (repo && this.opening) this.list = await checkouts(repo, this.on);
         this.repo = repo;
         cx.notify();
-        if (props().branch) await this.work(cx);
+        if (props().branch && props().action !== "remove" && !this.opening) await this.work(cx);
       } catch (error) { this.repo = null; this.error = String(error); cx.notify(); }
     });
   }
@@ -168,12 +180,12 @@ export default class Worktree extends View {
   }
 
   go(cx) {
-    if (this.busy || !this.repo) return;
+    if (this.busy || !this.repo || this.removed || (props()?.action === "remove" && !this.repo.linked)) return;
     cx.spawn(async (cx) => this.work(cx));
   }
 
   async work(cx) {
-    if (this.busy || !this.repo) return;
+    if (this.busy || !this.repo || this.removed || (props()?.action === "remove" && !this.repo.linked)) return;
     this.busy = true;
     this.error = "";
     cx.notify();
@@ -212,7 +224,15 @@ export default class Worktree extends View {
   }
 
   async remove() {
+    if (!this.repo?.linked) return "The main checkout cannot be removed.";
+    if (this.removed) return "The worktree has already been removed. Close this dialog.";
     const s = this.space();
+    const branch = await localBranch(this.repo.top, this.on);
+    if (branch !== this.branch) {
+      this.branch = branch;
+      return "The checkout changed branches since this opened. Review the branch and press Enter again.";
+    }
+    const deleteBranch = this.deleteBranch && branch;
     const status = await git(this.repo.top, ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain"], this.on);
     if (!status.ok) return status.err || "git status failed.";
     // git refuses a worktree with submodules unless forced, because their
@@ -224,10 +244,22 @@ export default class Worktree extends View {
     this.unpushed = [...new Set([...this.unpushed, ...unpushed])];
     if (changed) return "It changed since this opened. Enter again removes it anyway.";
     // Terminals first: a shell sitting in the folder keeps it busy on Windows.
-    run("space.close", { id: s.id, confirmed: true });
+    if (s?.id) run("space.close", { id: s.id, confirmed: true });
     const force = this.dirty || mods.length > 0;
     const r = await git(this.repo.main, ["worktree", "remove", ...(force ? ["--force"] : []), this.repo.top], this.on, 600_000);
-    return r.ok ? "" : r.err || "git worktree remove failed.";
+    if (!r.ok) return r.err || "git worktree remove failed.";
+    this.removed = true;
+    if (deleteBranch) {
+      // Only after removing its checkout, from the surviving main checkout.
+      // Never force-delete a branch or touch a remote ref.
+      try {
+        const deleted = await git(this.repo.main, ["branch", "-d", "--", branch], this.on);
+        if (!deleted.ok) return `Worktree removed, but local branch ${branch} was kept.\n${deleted.err || "Git refused safe branch deletion."}`;
+      } catch (error) {
+        return `Worktree removed, but local branch ${branch} was kept.\n${String(error)}`;
+      }
+    }
+    return "";
   }
 
   key(e, cx) {
@@ -315,7 +347,7 @@ export default class Worktree extends View {
     const remove = props()?.action === "remove";
     const s = this.space();
     const r = this.repo;
-    const title = remove ? `Remove worktree ${s?.name ?? ""}?` : `New worktree${r ? ` of ${r.name}` : ""}`;
+    const title = this.removed ? "Worktree removed" : remove ? `Remove worktree ${s?.name || this.branch || ""}?` : `New worktree${r ? ` of ${r.name}` : ""}`;
     const detail =
       r === undefined
         ? "…"
@@ -324,9 +356,11 @@ export default class Worktree extends View {
           : remove
             ? !r.linked
               ? "This is the repository's main checkout, not a worktree."
-              : `Closes the space and deletes ${tilde(r.top, this.userHome)}. The branch stays.`
+              : this.removed
+                ? "The checkout was removed. Its local branch was not deleted; review the reason below."
+                : `Closes the space and deletes ${tilde(r.top, this.userHome)}.`
             : `A new space on a checkout in ${tilde(ROOT(r.main), this.userHome)}/. A branch that exists is checked out; a new one starts from here.`;
-    const blocked = !r || (remove && !r.linked);
+    const blocked = !r || this.removed || (remove && !r.linked);
     return v_flex()
       .id("worktree")
       .track_focus(this.handle)
@@ -338,8 +372,27 @@ export default class Worktree extends View {
       .text_size(13)
       .child(div().font_semibold().text_color(t.foreground).child(title))
       .child(div().text_color(t.muted).child(detail))
-      .when(remove && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
-      .when(remove && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
+      .when(remove && r?.linked && !this.removed, (el) => this.branch
+        ? el.child(
+            Checkbox.new("delete-worktree-branch")
+              .checked(this.deleteBranch)
+              .disabled(this.busy)
+              .flex().items_center().gap(8)
+              .text_color(t.foreground)
+              .cursor_pointer()
+              .on_change((checked, cx) => { if (!this.busy) { this.deleteBranch = checked; cx.notify(); } })
+              .child(div().size(16).flex_none().rounded(3).border(1)
+                .border_color(this.deleteBranch ? t.accent : t.input)
+                .bg(this.deleteBranch ? t.accent : t.background)
+                .text_color(t.accent_foreground).flex().items_center().justify_center()
+                .child(this.deleteBranch ? "✓" : ""))
+              .child(div().flex_1().min_w(0).child(`Also delete local branch ${this.branch}`)),
+          ).child(div().text_size(11.5).text_color(t.muted).child(this.deleteBranch
+            ? "Uses git branch -d: Git keeps branches it cannot safely delete. Remote branches are unchanged."
+            : "The local branch will be kept. Remote branches are unchanged."))
+        : el.child(div().text_size(11.5).text_color(t.muted).child("Detached HEAD: there is no local branch to delete.")))
+      .when(remove && !this.removed && this.dirty, (el) => el.child(div().text_color(t.blocked).child("It has uncommitted changes: they will be lost.")))
+      .when(remove && !this.removed && this.unpushed.length > 0, (el) => el.child(div().text_color(t.blocked).child(`Submodule ${this.unpushed.join(", ")} has commits that aren't pushed anywhere: they will be lost.`)))
       .when(!remove && !blocked, (el) =>
         el.child(
           Input.new(this.input)

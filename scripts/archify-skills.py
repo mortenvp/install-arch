@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install checksum-pinned Archify skills without executing an npm installer."""
+"""Install pinned Archify skills only where no existing/custom pair is present."""
 
 import hashlib
 import os
@@ -111,34 +111,21 @@ def download_skills(temporary):
     return skills
 
 
-def inspect_destination(destination, files):
-    """Only reuse byte-identical installs; never adopt or overwrite other files."""
-    check_directory(destination)
-    if not destination.exists():
-        return
-    expected_directories = {parent for relative in files for parent in relative.parents if parent.parts}
-    actual_files = set()
-    actual_directories = set()
-    for path in destination.rglob("*"):
-        relative = PurePosixPath(path.relative_to(destination).as_posix())
-        if path.is_symlink():
-            raise ValueError(f"Refusing symlink in existing skill: {path}")
-        if path.is_dir():
-            actual_directories.add(relative)
-        elif path.is_file() and relative in files and path.read_bytes() == files[relative][0]:
-            actual_files.add(relative)
-        else:
-            raise ValueError(f"Conflicting/unmanaged skill file; left untouched: {path}")
-    if actual_files != set(files) or actual_directories != expected_directories:
-        raise ValueError(f"Conflicting/incomplete skill; left untouched: {destination}")
+def existing_sources(root):
+    """Find preservation markers without reading skills or traversing symlinks."""
+    for component in reversed((root, *root.parents)):
+        if component.is_symlink():
+            return [component]
+        if component.exists() and not component.is_dir():
+            raise ValueError(f"Non-directory skill path: {component}")
+    return [root / name for name in SKILLS if os.path.lexists(root / name)]
 
 
 def install_skill(destination, files):
-    # Recheck after downloads and before each write, including later targets.
-    inspect_destination(destination, files)
-    if destination.exists():
-        print(f"Unchanged: {destination}", flush=True)
-        return
+    # A path appearing after planning must not be adopted or overwritten.
+    check_directory(destination.parent)
+    if os.path.lexists(destination):
+        raise ValueError(f"Skill destination appeared during installation: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".archify-install-", dir=destination.parent) as temporary:
         staged = Path(temporary) / destination.name
@@ -148,34 +135,57 @@ def install_skill(destination, files):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
             path.chmod(mode)
+        check_directory(destination.parent)
         if os.path.lexists(destination):
             raise ValueError(f"Skill destination appeared during installation: {destination}")
         staged.rename(destination)
     print(f"Installed: {destination}", flush=True)
 
 
-def main(commands):
-    if os.geteuid() == 0:
-        raise ValueError("Run Archify installation as your regular user, not root")
+def installation_plan(commands):
     paths = agent_paths()
     if not commands or any(command not in paths for command in commands):
         raise ValueError("Expected installed agent commands: codex, claude, opencode, pi, agy")
     selected = [paths[command] for command in dict.fromkeys(commands)]
     roots = list(dict.fromkeys(root for _, root in selected))
-    # Native Codex/Pi copies can shadow the shared Agent Skills directory.
+    sources = {root: [root] for root in roots}
+    # A native custom core could otherwise pick up a pinned shared companion.
+    # Codex/Pi share a destination, so preserve that whole shared pair too.
     home = Path.home()
-    alternate_roots = []
     for command, variable, default in (
         ("codex", "CODEX_HOME", home / ".codex"),
         ("pi", "PI_CODING_AGENT_DIR", home / ".pi/agent"),
     ):
         if command in commands:
-            alternate_roots.append(Path(os.environ.get(variable) or default) / "skills")
-    for root in [*roots, *alternate_roots]:
-        if not root.is_absolute():
-            raise ValueError(f"Skill configuration directory must be absolute: {root}")
-        for name in SKILLS:
-            check_directory(root / name)
+            sources[paths[command][1]].append(Path(os.environ.get(variable) or default) / "skills")
+    preserved = {}
+    for root, candidates in sources.items():
+        found = []
+        for candidate in candidates:
+            if not candidate.is_absolute():
+                raise ValueError(f"Skill configuration directory must be absolute: {candidate}")
+            found.extend(existing_sources(candidate))
+        if found:
+            preserved[root] = list(dict.fromkeys(found))
+    return selected, roots, preserved
+
+
+def main(commands, needs_install=False):
+    if os.geteuid() == 0:
+        raise ValueError("Run Archify installation as your regular user, not root")
+    selected, roots, preserved = installation_plan(commands)
+    pending = [root for root in roots if root not in preserved]
+    if needs_install:
+        print(int(bool(pending)))
+        return 0
+    for root, existing in preserved.items():
+        print(f"Keeping existing Archify setup; skipping pair at {root}", flush=True)
+        for path in existing:
+            print(f"  Preserved: {path}", flush=True)
+    if not pending:
+        for label, root in selected:
+            print(f"{label}: existing/custom setup preserved; pinned install skipped, not verified ({root})", flush=True)
+        return 0
     version = subprocess.check_output(["node", "--version"], text=True).strip()
     match = re.fullmatch(r"v(\d+)\.\d+\.\d+", version)
     if not match or int(match[1]) < 18:
@@ -184,17 +194,17 @@ def main(commands):
     with tempfile.TemporaryDirectory(prefix="archify-download-") as temporary:
         archives = download_skills(Path(temporary))
 
-        # All selected destinations and possible shadowing copies must pass before
-        # creating any skill directories. Existing identical copies are not changed.
-        for root in [*roots, *alternate_roots]:
-            for name, files in archives.items():
-                inspect_destination(root / name, files)
-        for root in roots:
+        # Recheck all fresh targets before writing; never fill a newly custom pair.
+        _, _, current_preserved = installation_plan(commands)
+        for root in pending:
+            if root in current_preserved:
+                raise ValueError(f"Existing skills appeared during installation; left untouched: {root}")
+        for root in pending:
             for name, files in archives.items():
                 install_skill(root / name, files)
 
     results = {}
-    for root in roots:
+    for root in pending:
         results[root] = True
         for name in SKILLS:
             cli = root / name / "bin" / ("archify.mjs" if name == "archify" else "archify-pr.mjs")
@@ -203,13 +213,19 @@ def main(commands):
             result = subprocess.run(["node", str(cli), "doctor"], env=env)
             results[root] = results[root] and result.returncode == 0
     for label, root in selected:
-        print(f"{label}: {'ready' if results[root] else 'verification FAILED'} ({root})", flush=True)
+        if root in preserved:
+            status = "existing/custom setup preserved; pinned install skipped, not verified"
+        else:
+            status = "ready" if results[root] else "verification FAILED"
+        print(f"{label}: {status} ({root})", flush=True)
     return 0 if all(results.values()) else 1
 
 
 if __name__ == "__main__":
     try:
-        sys.exit(main(sys.argv[1:]))
+        args = sys.argv[1:]
+        planning = args[:1] == ["--needs-install"]
+        sys.exit(main(args[1:] if planning else args, needs_install=planning))
     except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile, subprocess.SubprocessError) as error:
         print(f"Archify installation failed: {error}", file=sys.stderr)
         sys.exit(1)

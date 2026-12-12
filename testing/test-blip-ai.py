@@ -313,7 +313,8 @@ cp "$TEST_FIXTURES/$resource" "$4"
 
     def test_full_package_pipeline_installs_blip_ai_and_honors_skip(self):
         for name in (
-            "cleanup-npm-global-conflicts", "install-packages", "remove-gnome-orca",
+            "cleanup-npm-global-conflicts", "install-packages", "configure-wireless-regdom",
+            "remove-gnome-orca",
             "install-steam", "install-warp-terminal", "install-aur-packages",
             "install-shatter-shell", "install-github-tray", "install-devbox",
             "install-uv", "install-antigravity", "install-claude-code", "install-herdr",

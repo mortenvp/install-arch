@@ -156,6 +156,8 @@ This will:
 22. Add GNOME autostart entries for `pear-desktop` and Blip AI.
 23. Sync GNOME monitor layout to GDM via `/etc/xdg/monitors.xml` and `/var/lib/gdm/.config/monitors.xml`, remapping unstable connector names from monitor EDIDs when available, and install a `gdm.service` drop-in to refresh both before login.
 
+The installer also installs `wireless-regdb` and configures the [Wi-Fi regulatory domain](#wi-fi-regulatory-domain) for Denmark (`DK`) by default, requesting it immediately and persisting it across reboots. This runs directly after base-package installation, before AUR packages and upstream tools, so an unrelated tool failure cannot block Wi-Fi configuration. Set `WIRELESS_REGDOM` to your actual country when installing elsewhere.
+
 The installer also enables and starts `paccache.timer` for weekly pacman cache cleanup, keeping the latest **two cached versions** of each package. It writes `/etc/systemd/system/paccache.service.d/retention.conf`, reloads systemd, and runs cleanup immediately, including when the timer is already enabled. Only older package downloads are removed; installed packages are unchanged. The timer is provided by `pacman-contrib`, included in `packages/base.packages`.
 
 Apply just this configuration and cleanup without running the full installer:
@@ -202,6 +204,34 @@ SKIP_TCPDUMP_SUDO=1 ./install.sh
 SKIP_GDB_PRETTY_PRINTERS=1 ./install.sh
 SKIP_GDM_MONITORS=1 ./install.sh
 SKIP_HW_CODECS=1 ./install.sh
+SKIP_WIRELESS_REGDOM=1 ./install.sh
+```
+
+## Wi-Fi regulatory domain
+
+`wireless-regdb` supplies Linux's signed Wi-Fi regulatory database. Missing regulatory data can leave 5 GHz channels disabled even when a network appears in scans. The installer defaults to Denmark (`DK`); **use the country where the computer is physically located**:
+
+```bash
+WIRELESS_REGDOM=DK ./install.sh
+```
+
+`scripts/configure-wireless-regdom.sh` writes `WIRELESS_REGDOM="DK"` to `/etc/conf.d/wireless-regdom` and requests the same country immediately with `iw reg set`. The package's udev rule reapplies the saved setting when `cfg80211` loads. Reruns safely replace the country setting. The helper does not restart NetworkManager or explicitly disconnect Wi-Fi.
+
+Apply only this fix on an existing installation, without running the full installer:
+
+```bash
+sudo pacman -S --noconfirm --needed iw wireless-regdb
+./scripts/configure-wireless-regdom.sh
+```
+
+The helper also accepts `WIRELESS_REGDOM=DE` (or another two-letter uppercase country code). `SKIP_WIRELESS_REGDOM=1 ./install.sh` skips configuration without changing an existing setting; the database is still installed with the base packages.
+
+Check the result with `iw reg get` and `iw list`. Some self-managed adapters may need a reboot; if 5 GHz remains disabled, the driver/firmware needs further investigation. This does not bypass regulatory restrictions or change router settings.
+
+Test without sudo or host/network changes:
+
+```bash
+python testing/test-wireless-regdom.py
 ```
 
 ## Steam (Arch multilib)
@@ -427,7 +457,7 @@ The full pipeline runs `scripts/install-herdr-worktrees.sh`. It installs and sel
 ./scripts/install-herdr-worktrees.sh --uninstall
 ```
 
-The sources live in `patches/herdr-worktrees/`: five separately named `wt-*` mods and `layouts/wt.json`, reviewed against Herdr **0.1.14**. They are frozen personal copies, not edits to shipped mods. Herdr upgrades therefore leave them alone; other main-layout panels still use shipped mods and receive updates. The original **main**, **terminals**, and **win98** layouts are unchanged and retain Herdr's default paths. Keep **wt** selected for this behavior; rerunning the installer selects it again. Review native support and the copied mods before deliberately refreshing the snapshot—Herdr's future menu changes do not automatically propagate into these copies.
+The sources live in `patches/herdr-worktrees/`: five separately named `wt-*` mods and `layouts/wt.json`, originally reviewed against Herdr **0.1.14**. The VS Code, agent-reference and optional branch-cleanup actions below were added and checked on **0.1.21**. They are frozen personal copies, not edits to shipped mods. Herdr upgrades therefore leave them alone; other main-layout panels still use shipped mods and receive updates. The original **main**, **terminals**, and **win98** layouts are unchanged and retain Herdr's default paths. Keep **wt** selected for this behavior; rerunning the installer selects it again. Review native support and the copied mods before deliberately refreshing the snapshot—Herdr's future menu changes do not automatically propagate into these copies.
 
 Installation works before the first Herdr launch too. The script uses `HERDR_APP_HOME`, otherwise `$XDG_CONFIG_HOME/herdr-app`, otherwise `~/.config/herdr-app`. All five mods must pass `herdr-app check` before installation. Reruns leave identical files alone, back up updated owned files under `backups/wt-worktrees/`, and refuse edited/unrelated files or symlinked targets. A running app is switched through its command API; with Herdr closed, only the selected layout in `shared.json` is changed, preserving other keys. No settings, keybindings, terminal processes, Git repositories or existing worktree paths are changed. **Open worktree** still lists registered checkouts at any location. Uninstallation leaves backups, mod state, editor helpers and unrelated files alone.
 
@@ -437,20 +467,71 @@ If `herdr-app status` fails but leaves a socket behind, the installer probes it.
 
 ```bash
 python testing/test-herdr-worktrees.py
-node --test testing/test-herdr-worktree-mod.mjs
+node --test testing/test-herdr-worktree-mod.mjs testing/test-herdr-worktree-removal.mjs testing/test-herdr-vscode-menu.mjs testing/test-herdr-agent-reference.mjs
 ```
+
+### Remove a Herdr worktree and its local branch
+
+The **Remove worktree** confirmation includes **Also delete local branch <name>**, checked by default each time. Uncheck it to keep the branch. After successfully removing the linked checkout, the mod runs `git branch -d -- <name>` from the surviving main checkout, on the same machine. It never uses `-D` or deletes a remote branch.
+
+Git's normal merge/in-use checks still apply. If safe deletion is refused, the worktree is already gone but the local branch is kept; the dialog reports that partial success and stays open for **Esc** to close. Enter does not rerun removal. Squash/rebase merges may still look unmerged to Git, so those branches may be kept too. Review them separately rather than silently forcing deletion.
+
+Detached checkouts have no branch checkbox, the main checkout cannot be removed, and a checkout that switched branches after the dialog opened requires renewed confirmation. The existing uncommitted-change and submodule warnings remain in force; selecting branch cleanup does not bypass them.
+
+Apply the update without running the full installer:
+
+```bash
+./scripts/install-herdr-worktrees.sh
+```
+
+### Open a Herdr space in VS Code
+
+In the personal **wt** layout, right-click a space and choose **Open in VS Code**. This opens a new VS Code window for the **clicked** space, even if a different space is active. It uses that space's first terminal's live folder, falling back to the space's saved folder; in a Git checkout it opens the checkout root, including the correct linked worktree. Non-Git folders work too.
+
+For remote spaces, VS Code starts **locally** with a Remote–SSH folder URI using the machine's actual SSH target from `hc machine ls --json`, not its display name. Microsoft's `ms-vscode-remote.remote-ssh` extension is included in `packages/vscode.extensions` and is required for these remote windows. Relay-only (`--via`) machines without a direct SSH target report an error rather than opening the wrong folder. This action never launches an editor on the server, sends commands into terminals, or changes the selected space. Missing folders or launch failures appear as Herdr notifications.
+
+Apply the menu update without running the full installer:
+
+```bash
+./scripts/install-herdr-worktrees.sh
+# Only needed to open SSH spaces:
+code --install-extension ms-vscode-remote.remote-ssh
+```
+
+The existing worktree installer checks the mods, backs up owned changed files, and hot-reloads the menu in a running app; no Herdr restart is needed. Shipped layouts and menus are left unchanged. `SKIP_HERDR_WORKTREES=1` also skips this menu setup.
+
+Existing third-party mods such as [CacaoRick/herdr-open-vscode](https://github.com/CacaoRick/herdr-open-vscode) and [XEric7/herdr-vscode-bridge](https://github.com/XEric7/herdr-vscode-bridge) offer focused-folder buttons/shortcuts. This small action stays in our existing menu so it targets the space that was right-clicked, without another mod or layout replacement.
+
+### Copy a Herdr agent reference
+
+In the personal **wt** layout, right-click an agent's terminal pane or its tab and choose **Copy agent reference**. If the terminal program captures the mouse, use **Shift+right-click** to open Herdr's pane menu. Paste it into another agent's prompt to identify the peer as a **Herdr/herdr-core terminal**, not a Claude/Pi conversation ID. The reference includes the terminal ID, qualified `machine/terminal` address where relevant, source and target core identities, and example commands:
+
+```text
+Inspect: hc get 't7'
+Read: hc read --lines 80 't7'
+Message when idle (submits Enter): hc send --if idle 't7' 'YOUR MESSAGE'
+```
+
+Addresses are relative to the originating core. When pasting into an agent on a different core, match the copied target core ID with `hc machine ls --json` and use that core's configured machine alias; a bare `t7` on another machine may be a different terminal. Connect the target core first if it is not configured. The copied text includes this warning and points the recipient to `hc --skill`.
+
+The pane menu targets the clicked terminal, even if another is focused. A tab with several pane-attached agents offers **Copy agent references**, copying every agent with a pane in that tab, in pane order, rather than guessing; shells, ordinary processes, mod panes and hidden helpers are excluded. Copy uses GPUI's native clipboard and only reads core metadata. It never sends a message, types into a terminal, copies terminal contents or changes focus. Failed metadata/clipboard operations show an error instead of a success notice. Apply with `./scripts/install-herdr-worktrees.sh`; no extra dependency, shortcut or restart is needed.
 
 ### Herdr workaround review and retirement
 
 **These customizations are temporary workarounds, not features we want to maintain forever.** At each Herdr app/core update, and before updating a mod pin or local compatibility fix, check whether upstream now supports the behavior. Prefer native support and retire the redundant mod or patch once it is verified.
 
-Original review baseline: **Herdr desktop 0.1.13**; the worktree layout was reviewed and added on **0.1.14**. Issue states below are from those reviews; recheck them rather than treating them as permanent.
+Original review baseline: **Herdr desktop 0.1.13**; the worktree layout was reviewed and added on **0.1.14**, and its VS Code, agent-reference and branch-cleanup actions were checked on **0.1.21**. Issue states below are from those reviews; recheck them rather than treating them as permanent.
 
 | Customization | Upstream tracking / what to review | When we can drop it |
 | --- | --- | --- |
 | Agent-resume mod (**installed**) | [herdr-app#406: reboot/session recovery](https://github.com/herdrdev/herdr-app/issues/406) (open); check desktop/core release notes and native agent-session metadata. | Native recovery automatically restores the correct Pi/Claude conversation in each kept pane after reboot, preserves launch restrictions, and does not restart intentionally exited agents or arbitrary commands. |
 | Local Pi recording fix (**installed**, `scripts/herdr-pi-session-hook.js`) | Review the [agent-resume fork](https://github.com/mortenvp/herdr-agent-resume), especially its Pi extension, before moving the pin. This patch may become unnecessary before the whole mod does. | The reviewed upstream extension waits for an actual saved transcript and retries ignored/failed hook attempts. Then remove our template substitution instead of carrying a duplicate fix. |
 | Sibling worktree folders (**installed**, `patches/herdr-worktrees/`) | `<repo>.worktrees/<branch>`, matching WT. [herdr-app#289](https://github.com/herdrdev/herdr-app/issues/289) (open at the 0.1.14 review) explains the five-mod/menu clone chain. [herdr#261](https://github.com/herdrdev/herdr/issues/261) was closed as **not planned** and concerns the **terminal app**, not desktop support. | Native desktop placement matches WT from both the main checkout and a linked worktree. Remove with `./scripts/install-herdr-worktrees.sh --uninstall`, then retire its pipeline step, templates, wrapper/helper and tests. |
+| Space-menu VS Code action (**installed**, `wt-menu`) | Review native space context menus and editor commands. On desktop 0.1.21, the shipped menu has no editor action; third-party launchers target the focused terminal instead. | A native action opens the right-clicked space's checkout locally or through Remote–SSH. Remove our action and its dedicated tests/docs; keep WT worktree routing if still needed. |
+
+| Agent-reference clipboard action (**installed**, `wt-menu`) | Review native pane/tab menus and agent-sharing support. On desktop 0.1.21, the shipped menus do not copy agent references. | A native action copies the clicked agent's address with enough Herdr/core identity for safe messaging, including remote-core disambiguation. Remove our copy action and its dedicated tests/docs; keep other WT menu actions if still needed. |
+
+| Optional local branch cleanup (**installed**, `wt-worktree`) | Review the native Remove worktree dialog. Desktop 0.1.21 keeps branches and has no delete-branch checkbox. | Native removal offers an explicit keep/delete choice, uses safe local deletion, preserves Git's safeguards and reports partial success without destructive retries. Remove our checkbox/removal changes and their dedicated tests/docs; keep WT placement if still needed. |
 
 On each review:
 
@@ -536,13 +617,13 @@ python testing/test-playwright.py
 
 ## Archify diagram skills
 
-The upstream-tools step runs `scripts/install-archify.sh` after installing the coding agents. It installs **Archify 3.3.4**, both `archify` and `archify-pr`, globally for detected Codex, Claude Code, OpenCode, Pi, and Antigravity CLI commands. Missing agents are reported and skipped; they are never launched or installed by this component. Detection includes `~/.local/bin`.
+The upstream-tools step runs `scripts/install-archify.sh` after installing the coding agents. For **fresh destinations only**, it installs **Archify 3.3.4**, both `archify` and `archify-pr`, globally for detected Codex, Claude Code, OpenCode, Pi, and Antigravity CLI commands. Existing/custom Archify setups are preserved by default, without needing a skip flag. Missing agents are reported and skipped; they are never launched or installed by this component. Detection includes `~/.local/bin`.
 
 ```bash
 ./scripts/install-archify.sh
 ```
 
-Run as your normal user. Missing `curl`, `python`, and `nodejs` dependencies are installed through pacman; Node.js must be at least 18. The script fetches the core archive and the companion's four files from the reviewed commit on `raw.githubusercontent.com`, verifies their pinned SHA-256 digests, and validates archive paths before copying any files. It does not depend on the live discovery index or historical `archify.si` archives, which upstream can remove. It deliberately avoids the mutable `npx skills@latest` installer and its telemetry. The reviewed source baseline is `tt-a1i/archify` commit `a6bc02e150bc12c9394433d16fb063d03a046769`; update the source commit and checksum pins in `scripts/archify-skills.py` only after reviewing a new release. No npm package or standalone `archify` command is installed.
+Run as your normal user. Python is required for planning; missing `python` is installed through pacman. Only fresh installations require `curl` and `nodejs` (Node.js >=18), installed if needed. If every selected setup already exists, there are no downloads, Node checks or `doctor` runs. For fresh destinations, the script fetches the core archive and the companion's four files from the reviewed commit on `raw.githubusercontent.com`, verifies their pinned SHA-256 digests, and validates archive paths before copying any files. It does not depend on the live discovery index or historical `archify.si` archives, which upstream can remove. It deliberately avoids the mutable `npx skills@latest` installer and its telemetry. The reviewed source baseline is `tt-a1i/archify` commit `a6bc02e150bc12c9394433d16fb063d03a046769`; update the source commit and checksum pins in `scripts/archify-skills.py` only after reviewing a new release. No npm package or standalone `archify` command is installed.
 
 | Agent | User-level skill directory |
 | --- | --- |
@@ -551,9 +632,13 @@ Run as your normal user. Missing `curl`, `python`, and `nodejs` dependencies are
 | OpenCode | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/` |
 | Antigravity CLI | `~/.gemini/config/skills/` |
 
-Both skills are copied, not symlinked. Every selected destination is checked before any skills are installed. Reruns reverify the downloads, leave byte-identical installations untouched, and refuse modified, incomplete, extra/unmanaged, or symlinked skill files/directories. Different existing versions are reported as conflicts, not updated or downgraded. Existing native Codex/Pi copies under `${CODEX_HOME:-$HOME/.codex}/skills/` and `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills/` are also checked for shadowing conflicts. Custom configuration directories must be absolute. Unrelated skills and agent settings are unchanged.
+Fresh skills are copied, not symlinked. **Existing copies are user-managed:** if either `archify` or `archify-pr` already exists at an agent's destination, the whole pair is skipped, including when its files are edited, a different version, incomplete, or symlinked. Existing symlinks are preserved without following them. The installer does not fill in a missing companion beside a custom core (or vice versa), overwrite files, repair partial installations, update/downgrade existing versions, or execute existing skills. It reports the setup as **preserved / not verified**, not as a verified pinned install. Other agents with empty destinations still get the checksum-verified pinned pair.
 
-The installer runs the core and companion wrapper's `doctor` checks and reports readiness separately for each detected agent. It does not generate diagrams, analyze repositories, open a browser, authenticate, or change personal agent rules. These are executable third-party skills, not a sandbox: normal use can run local tools, check for updates, and attach diagrams to PRs when authorized. Upstream's defaults offer explainers for complex answers and PR diagrams for material changes, but do not generate or attach them without agreement.
+Native Codex/Pi copies under `${CODEX_HOME:-$HOME/.codex}/skills/` and `${PI_CODING_AGENT_DIR:-$HOME/.pi/agent}/skills/` are respected too. If either native location for a detected agent already has an Archify skill, the installer conservatively skips the shared Codex/Pi destination for both agents, avoiding duplicate or mixed custom/stock pairs. It prints the paths responsible for each skipped installation. Custom configuration directories must be absolute; non-directory ancestors are errors. Fresh targets are rechecked after downloads so a newly appearing custom copy is not overwritten. Unrelated skills and agent settings are unchanged.
+
+You can therefore run `./install.sh` normally with custom Archify skills already installed. To deliberately replace an existing setup with the pinned pair, first back up/move both skill folders yourself (including any native shadowing copies), then run `./scripts/install-archify.sh`. There is no force-overwrite option.
+
+For newly installed pairs only, the installer runs the core and companion wrapper's `doctor` checks and reports readiness separately for each detected agent. Preserved copies are neither verified nor executed; their maintenance and compatibility remain yours. It does not generate diagrams, analyze repositories, open a browser, authenticate, or change personal agent rules. These are executable third-party skills, not a sandbox: normal use can run local tools, check for updates, and attach diagrams to PRs when authorized. Upstream's defaults offer explainers for complex answers and PR diagrams for material changes, but do not generate or attach them without agreement.
 
 Restart/reload your agents to discover the new skills (Pi: `/reload`, then `/skill:archify` or `/skill:archify-pr`; Claude Code: `/archify` or `/archify-pr`). Skip setup without removing existing skills with `SKIP_ARCHIFY=1 ./install.sh`; the flag also works with the component script and `scripts/install-upstream-tools.sh`.
 

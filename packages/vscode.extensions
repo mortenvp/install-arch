@@ -2,6 +2,7 @@
 # One extension ID per line: publisher.extension
 
 ms-vscode.cpptools
+ms-vscode-remote.remote-ssh
 matepek.vscode-catch2-test-adapter
 dnut.rewrap-revived
 mrmlnc.vscode-duplicate

@@ -232,7 +232,9 @@ else:
         result = self.run_script()
         self.assertEqual(before, {p: (p.read_bytes(), p.stat().st_mtime_ns)
                                  for p in self.home.rglob("*") if p.is_file()})
-        self.assertEqual(result.stdout.count("Unchanged:"), 8)
+        self.assertEqual(result.stdout.count("  Preserved:"), 8)
+        self.assertEqual(result.stdout.count("not verified"), 5)
+        self.assertEqual(self.commands(), [], "Existing copies need no downloads or doctor execution")
         self.assertEqual(list(self.home.rglob(".archify-install-*")), [])
 
     def test_downloads_do_not_depend_on_rotating_discovery_site(self):
@@ -302,18 +304,23 @@ else:
         self.assertIn("incorrect SKILL.md", result.stderr)
         self.assert_no_skills()
 
-    def test_conflict_in_last_target_preserves_every_target(self):
+    def test_custom_last_target_is_preserved_while_missing_agents_are_installed(self):
         conflict = self.roots()[-1] / "archify-pr/personal.txt"
         conflict.parent.mkdir(parents=True)
         conflict.write_text("keep this user file\n")
-        result = self.run_script(success=False)
-        self.assertIn("left untouched", result.stderr)
+        before = conflict.stat().st_mtime_ns
+        result = self.run_script()
+        self.assertIn("Keeping existing Archify setup", result.stdout)
+        self.assertIn("Antigravity CLI: existing/custom setup preserved; pinned install skipped, not verified", result.stdout)
         self.assertEqual(conflict.read_text(), "keep this user file\n")
-        self.assertFalse((self.roots()[0] / "archify").exists())
-        self.assertFalse((self.roots()[-1] / "archify").exists())
-        self.assertEqual(len(self.commands("node")), 1)
+        self.assertEqual(conflict.stat().st_mtime_ns, before)
+        self.assertFalse((self.roots()[-1] / "archify").exists(), "Never mix in a stock companion")
+        for root in self.roots()[:-1]:
+            self.assertTrue((root / "archify/SKILL.md").is_file())
+            self.assertTrue((root / "archify-pr/SKILL.md").is_file())
+        self.assertEqual(len(self.commands("node")), 7)  # version + doctors for three fresh roots
 
-    def test_modified_extra_missing_and_empty_directory_conflicts(self):
+    def test_modified_incomplete_extra_and_linked_custom_contents_are_preserved(self):
         self.run_script()
         root = self.roots()[0] / "archify"
         original = (root / "SKILL.md").read_bytes()
@@ -333,7 +340,8 @@ else:
                 else:
                     affected = root / "link"
                     affected.symlink_to(self.fixtures)
-                self.run_script(success=False)
+                self.run_script()
+                self.assertEqual(self.commands(), [], "Never validate or execute existing skills")
                 if variant == "edited":
                     self.assertTrue(affected.read_bytes().endswith(b"user edit\n"))
                 elif variant == "extra":
@@ -348,19 +356,23 @@ else:
                     affected.unlink()
                 (root / "SKILL.md").write_bytes(original)
 
-    def test_symlinked_destination_and_ancestor_are_refused_before_downloads(self):
+    def test_symlinked_destination_and_ancestor_are_preserved_without_traversal(self):
+        self.only_agent("pi")
         outside = self.directory / "outside"
         outside.mkdir()
         for path in (self.home / ".agents", self.roots()[0] / "archify"):
             with self.subTest(path=path):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.symlink_to(outside, target_is_directory=True)
-                self.run_script(success=False)
+                result = self.run_script()
+                self.assertIn("existing/custom setup preserved; pinned install skipped, not verified", result.stdout)
                 self.assertEqual(self.commands(), [])
+                self.assertTrue(path.is_symlink())
                 self.assertEqual(list(outside.iterdir()), [])
+                self.assertFalse((self.roots()[0] / "archify-pr").exists())
                 path.unlink()
 
-    def test_native_codex_and_pi_shadowing_conflicts_are_refused(self):
+    def test_native_codex_and_pi_copies_preserve_the_whole_shared_pair(self):
         for variable in ("CODEX_HOME", "PI_CODING_AGENT_DIR"):
             with self.subTest(variable=variable):
                 config = self.directory / variable
@@ -368,9 +380,98 @@ else:
                 skill.mkdir(parents=True)
                 personal = skill / "SKILL.md"
                 personal.write_text("unmanaged native skill")
-                self.run_script(success=False, **{variable: str(config)})
+                result = self.run_script(**{variable: str(config)})
+                self.assertIn(str(skill), result.stdout)
                 self.assertEqual(personal.read_text(), "unmanaged native skill")
-                self.assert_no_skills()
+                self.assertFalse((config / "skills/archify-pr").exists())
+                self.assertFalse((self.roots()[0] / "archify").exists())
+                self.assertFalse((self.roots()[0] / "archify-pr").exists())
+                for root in self.roots()[1:]:
+                    self.assertTrue((root / "archify/SKILL.md").is_file())
+
+    def test_all_custom_setups_need_no_curl_node_or_download_verification(self):
+        files = []
+        for root in self.roots():
+            path = root / "archify/SKILL.md"
+            path.parent.mkdir(parents=True)
+            path.write_text("my custom Archify instructions\n")
+            files.append(path)
+        before = {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files}
+        (self.bins / "curl").unlink()
+        (self.bins / "node").unlink()
+        (self.fixtures / "archify.zip").write_bytes(b"not needed when preserving existing skills")
+        result = self.run_script()
+        self.assertEqual(result.stdout.count("not verified"), 5)
+        self.assertEqual(self.commands(), [])
+        self.assertEqual(before, {path: (path.read_bytes(), path.stat().st_mtime_ns) for path in files})
+        for root in self.roots():
+            self.assertFalse((root / "archify-pr").exists(), "Never fill in half of a custom pair")
+
+    def test_either_existing_skill_preserves_the_pair_without_creating_its_companion(self):
+        self.only_agent("claude")
+        root = self.roots()[1]
+        for name in INSTALLER.SKILLS:
+            with self.subTest(name=name):
+                shutil.rmtree(root, ignore_errors=True)
+                path = root / name / "SKILL.md"
+                path.parent.mkdir(parents=True)
+                path.write_text("custom skill\n")
+                self.run_script()
+                self.assertEqual(path.read_text(), "custom skill\n")
+                self.assertEqual({path.name for path in root.iterdir()}, {name})
+                self.assertEqual(self.commands(), [])
+
+    def test_broken_skill_symlink_is_preserved_and_never_followed(self):
+        self.only_agent("claude")
+        root = self.roots()[1]
+        root.mkdir(parents=True)
+        outside = self.directory / "absent custom skill"
+        path = root / "archify"
+        path.symlink_to(outside, target_is_directory=True)
+        self.run_script()
+        self.assertTrue(path.is_symlink())
+        self.assertEqual(path.readlink(), outside)
+        self.assertFalse(outside.exists())
+        self.assertFalse((root / "archify-pr").exists())
+        self.assertEqual(self.commands(), [])
+
+    def test_native_custom_companion_alone_also_blocks_shared_pair_installation(self):
+        self.only_agent("pi")
+        config = self.directory / "native pi"
+        path = config / "skills/archify-pr/SKILL.md"
+        path.parent.mkdir(parents=True)
+        path.write_text("custom native companion\n")
+        self.run_script(PI_CODING_AGENT_DIR=str(config))
+        self.assertEqual(path.read_text(), "custom native companion\n")
+        self.assertFalse((config / "skills/archify").exists())
+        self.assertFalse(self.roots()[0].exists())
+        self.assertEqual(self.commands(), [])
+
+    def test_custom_path_appearing_during_downloads_is_not_adopted_or_overwritten(self):
+        custom = self.roots()[0] / "archify/SKILL.md"
+        with (self.bins / "curl").open("a") as script:
+            script.write(
+                '\nif relative == "archify.zip":\n'
+                f'    custom = Path({str(custom)!r})\n'
+                '    custom.parent.mkdir(parents=True)\n'
+                '    custom.write_text("new custom setup\\n")\n'
+            )
+        result = self.run_script(success=False)
+        self.assertIn("appeared during installation", result.stderr)
+        self.assertEqual(custom.read_text(), "new custom setup\n")
+        self.assertFalse((self.roots()[0] / "archify-pr").exists())
+        for root in self.roots()[1:]:
+            self.assertFalse(root.exists())
+        self.assertEqual(len(self.commands("node")), 1, "Never run a doctor from the new custom path")
+
+    def test_non_directory_ancestor_still_fails_before_downloads(self):
+        path = self.directory / "not a config directory"
+        path.write_text("keep this file\n")
+        result = self.run_script(CLAUDE_CONFIG_DIR=str(path), success=False)
+        self.assertIn("Non-directory skill path", result.stderr)
+        self.assertEqual(path.read_text(), "keep this file\n")
+        self.assertEqual(self.commands(), [])
+        self.assert_no_skills()
 
     def test_old_node_stops_before_downloads(self):
         result = self.run_script(TEST_NODE_VERSION="v16.20.2", success=False)
@@ -388,14 +489,19 @@ else:
         ])
         self.assert_no_skills()
 
-    def test_doctor_failure_is_not_reported_ready_and_retry_is_safe(self):
+    def test_new_install_doctor_failure_is_reported_but_existing_setups_are_not_executed(self):
         for cli in ("archify.mjs", "archify-pr.mjs"):
             with self.subTest(cli=cli):
+                for root in self.roots():
+                    shutil.rmtree(root, ignore_errors=True)
                 result = self.run_script(TEST_DOCTOR_FAILURE=cli, success=False)
                 self.assertNotIn(": ready", result.stdout)
                 self.assertEqual(result.stdout.count("verification FAILED"), 5)
                 self.assertEqual(len(self.commands("node")), 9)
-        self.run_script()
+                rerun = self.run_script(TEST_DOCTOR_FAILURE=cli)
+                self.assertEqual(rerun.stdout.count("not verified"), 5)
+                self.assertNotIn(": ready", rerun.stdout)
+                self.assertEqual(self.commands(), [])
 
     def test_unrelated_skills_and_agent_settings_are_preserved(self):
         files = [self.roots()[0] / "personal/SKILL.md", self.home / ".claude/settings.json"]

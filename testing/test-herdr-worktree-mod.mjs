@@ -168,10 +168,28 @@ test("space context menu opens the custom dialog with original props", () => {
   });
   const menu = new context.Mod();
   menu.git = "main";
-  menu.choose(1);
+  const index = vm.runInContext('items(props(), "main").findIndex(it => it[1] === "worktree")', context);
+  menu.choose(index);
   assert.equal(overlays[0].mod, "wt-worktree");
   assert.equal(overlays[0].props.space, "space-test");
   assert.equal(overlays[0].props.action, "new");
+});
+
+test("removal popup leaves room for the default-on branch checkbox and warnings", () => {
+  const overlays = [];
+  const context = load("wt-menu", {
+    props: () => ({ tab: "space", target: { id: "space-test" }, overlay: "menu-test" }),
+    closeOverlay: () => {},
+    openOverlay: spec => overlays.push(spec),
+  });
+  const menu = new context.Mod();
+  menu.git = "linked";
+  const index = vm.runInContext('items(props(), "linked").findIndex(it => it[2]?.action === "remove")', context);
+  menu.choose(index);
+  assert.equal(overlays[0].mod, "wt-worktree");
+  assert.equal(overlays[0].props.action, "remove");
+  assert.equal(overlays[0].width, 440);
+  assert.equal(overlays[0].height, 360);
 });
 
 test("both menu entry points and their callers route through custom clones", () => {

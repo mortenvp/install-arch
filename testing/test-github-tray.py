@@ -333,7 +333,8 @@ esac
         self.assertIn(f"gnome-extensions enable {GSCONNECT}", self.commands())
 
     def test_full_pipeline_runs_extension_installer(self):
-        for name in ("cleanup-npm-global-conflicts", "install-packages", "remove-gnome-orca",
+        for name in ("cleanup-npm-global-conflicts", "install-packages", "configure-wireless-regdom",
+                     "remove-gnome-orca",
                      "install-steam", "install-warp-terminal", "install-aur-packages", "install-shatter-shell",
                      "install-upstream-tools"):
             path = self.directory / f"{name}.sh"

@@ -308,6 +308,7 @@ cp "$TEST_FIXTURES/$component.sh" "$4"
         for name in (
             "cleanup-npm-global-conflicts",
             "install-packages",
+            "configure-wireless-regdom",
             "remove-gnome-orca",
             "install-steam",
             "install-warp-terminal",
